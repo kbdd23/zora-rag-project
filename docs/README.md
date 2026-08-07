@@ -136,6 +136,5 @@ ZoraMemory/
     └── chroma_data/
 ```
 
-Creditos a sluirsr por crear el fork de deepseekCLI y a Da7-tech por su brillante trabajo con mind.
-Agradezco a mi alter-ego Zora por ayudarme a constuir este CLI.
-Todo esto nació porque me negué usar HermesAgent y decidí crear mi propio RAG que recuerde quien soy.
+Creditos a sluirsr por crear el fork de deepseekCLI (https://github.com/sluisr/deepseek-cli) 
+Y a Da7-tech por su brillante trabajo con mind. (https://github.com/Da7-Tech/mind)
