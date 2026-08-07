@@ -1,0 +1,155 @@
+Zora - Changelog
+===============
+
+v3.3.19 (2026-08-07)
+  - Fix: systemMessage hardcodeaba "v3.3.16" en 3 lugares. Ahora VERSION
+    se lee dinamicamente desde gemini-extension.json via config.py.
+    La extension siempre mostrara la version real, no una manual.
+
+v3.3.18 (2026-08-07)
+  - Fix: workspace truncado en turnos recientes (linea 390). Usaba
+    Path().name (ultimo segmento: "kbdd") en vez de parts[-2:] (ultimos
+    2: "home/kbdd"). Ahora mismo formato que hechos calientes.
+
+v3.3.17 (2026-08-07)
+  - Fix: SyntaxError en mind.py linea 7830 (bloque except huerfano +
+    if __name__ == "__main__" duplicado) que rompia SessionStart,
+    AfterAgent y BeforeAgent. Los turnos no se guardaban ni inyectaban.
+  - Fix: get_recent_turns() usaba sorted_turns[:limit] retornando los N
+    turnos mas antiguos. Cambiado a [-limit:] para devolver los mas recientes.
+
+v3.3.16 (2026-08-07)
+  - Tres capas de recuperacion en mind.hippo.remember():
+    1. Intento directo (como antes)
+    2. Reintento inmediato si el primero falla
+    3. Recuperacion inversa: si ambos fallaron pero chroma ya guardo,
+       reintentar + link_mind_node() para coser ChromaDB→mind
+  - link_mind_node() justifica su existencia por fin.
+
+v3.3.15 (2026-08-07)
+  - Reintento en mind.hippo.remember(): si el primer intento falla,
+    se reintenta una vez mas. Si el reintento funciona, chroma.save()
+    recibe el node_id normalmente.
+
+v3.3.14 (2026-08-07)
+  - Revivida _sync_rewind(): ahora se ejecuta en cada AfterAgent.
+    Si el transcript se trunco (rewind del usuario), ChromaDB se poda
+    automaticamente para eliminar los turnos posteriores al punto de
+    retorno. Usa prune_last_by_session() con orden por timestamp.
+
+v3.3.13 (2026-08-07)
+  - prune_last_by_session() ahora ordena por timestamp (ISO 8601) en
+    lugar de chroma_id (UUID4 aleatorio). Garantiza que el rewind pode
+    los turnos cronologicamente posteriores, no documentos al azar.
+    sorted() estable preserva pares user+assistant con mismo timestamp.
+  - prune_last_by_session estaba 'muerta y ordenaba mal', esperable ya que muchas funciones
+    eran funcionales más no elegantes/profesionales.
+  - se detectó que _sync_rewind también está 'muerta' (no conectada a ningun handler)
+v3.3.12 (2026-08-07)
+  - Hechos calientes (mind.context) ahora en orden ascendente por peso:
+    el mas debil primero, el mas fuerte al final. El Efecto de Recencia
+    del LLM refuerza el hecho mas relevante; el mas debil queda en la
+    zona muerta del medio del prompt, sin contaminar la transicion entre
+    secciones. Mismo cambio en user_memories.
+
+v3.3.11 (2026-08-07)
+  - Turnos recientes ahora en orden ascendente (mas antiguo primero).
+    Optimizado para prompts de LLM: el agente procesa la narrativa en
+    secuencia cronologica natural, acumulando contexto hacia el presente.
+    El orden descendente era comodo para humanos pero ruidoso para el modelo.
+
+v3.3.10 (2026-08-07)
+  - Bug fix critico: get_recent_turns() ordenaba por turno_id (UUID4
+    aleatorio) en lugar de timestamp. Resultado: turnos en orden
+    pseudo-aleatorio — podian aparecer turnos de hace 8 dias junto a
+    los mas recientes. Ahora ordena por timestamp ISO 8601 descendente.
+
+v3.3.9 (2026-08-07)
+  - Turnos recientes ahora son cross-session: get_recent_turns() sin
+    filtro de session_id, devuelve los 5 mas recientes de cualquier
+    sesion. Zora mantiene memoria a corto plazo entre workspaces.
+  - get_by_turno_id() acepta session_id=None para busqueda global
+
+v3.3.8 (2026-08-06)
+  - Intuicion: corregido formato de cwd (2 componentes) y orden
+    @ proyecto (ts) unificado con hechos calientes y turnos recientes
+
+v3.3.7 (2026-08-06)
+  - Hechos calientes ahora muestran timestamp (created del nodo mind)
+  - Formato unificado con turnos recientes: @ proyecto (YYYY-MM-DDTHH:MM)
+
+v3.3.6 (2026-08-06)
+  - Hechos calientes: respuesta del assistant en linea separada
+    (↳ assistant) igual que turnos recientes e Intuicion
+  - Parseo de ' | assistant: ' en el texto del hecho para separar
+
+v3.3.5 (2026-08-06)
+  - Unificado formato de cwd en las 3 secciones: ultimos 2 componentes
+    (ej: @ ZoraProject/03_Zora) en lugar de ruta completa o solo nombre
+  - Afecta: hechos calientes, turnos recientes, Intuicion (BeforeAgent)
+
+v3.3.4 (2026-08-06)
+  - Nuevo metodo get_by_mind_node_id() en chroma_memory.py
+    (filtro manual, $contains no disponible en esta version de ChromaDB)
+  - get_recent_turns() ahora incluye cwd del proyecto en la salida
+  - Hechos calientes enriquecidos: type (mind) + cwd (ChromaDB)
+    via join bidireccional sin duplicar datos
+  - Turnos recientes muestran cwd del proyecto (@ nombre_proyecto)
+  - _format_mind_tags aplicado tambien a hechos calientes
+
+v3.3.3 (2026-08-06)
+  - Refactor: extraida funcion _format_mind_tags() para eliminar duplicacion
+    de logica de etiquetas mind entre _format_chroma_intuition y el loop
+    de turnos recientes en SessionStart
+
+v3.3.2 (2026-08-06)
+  - Bug fix: mind_node_ids ahora se persiste en ChromaDB (se guardaba en
+    mind pero nunca se pasaba a chroma.save(); el join no funcionaba)
+  - handle_after_agent reordenado: mind.hippo.remember() primero (retorna
+    node_id), chroma.save() despues con mind_node_ids poblado
+  - Limpieza: removido parametro muerto response_summary de _infer_type()
+  - Limpieza: removidos imports sin uso (timezone, MIND_TOP_K)
+
+v3.3.1 (2026-08-06)
+  - Correcciones post-revision de v3.3.0:
+    * _infer_type() solo analiza el prompt del usuario (no el response_summary)
+    * Precedencia de tipos: decision > procedural > episodic
+    * _init_mind() protegido con try/except en handle_before_agent
+    * Join ChromaDB->mind tambien en turnos recientes de SessionStart
+
+v3.3.0 (2026-08-06)
+  - handle_after_agent puebla type/confidence/source_trust en mind.remember()
+  - handle_before_agent hace join ChromaDB->mind via mind_node_ids para
+    enriquecer hits con type/confidence/weight
+  - _format_chroma_intuition muestra metadatos de mind en el contexto inyectado
+  - Nueva funcion _infer_type() con palabras clave para inferir
+    semantic|episodic|procedural|decision del prompt
+  - Nueva funcion _enrich_hits_with_mind() para el join
+  - Confidence fija en 0.6 para auto-captura de turnos
+
+v3.2.4 (2026-07-31)
+  - mind.remember() guarda turno completo (user + assistant) en un solo
+    hecho combinado
+
+v3.2.3 (2026-07-30)
+  - handle_after_agent extrae respuesta del transcript (evita corrupcion
+    de word-wrap del CLI)
+
+v3.2.2 (2026-07-29)
+  - mind.remember() guarda tambien la respuesta del agente
+  - ChromaDB limpia prompt user con _clean_prompt()
+
+v3.2.1 (2026-07-28)
+  - Turnos recientes desde ChromaDB (user + assistant)
+  - _summarize_response() limpia codigo/tool calls antes de guardar
+
+v3.2.0 (2026-07-27)
+  - SessionStart absorbe turnos recientes
+  - BeforeAgent solo ChromaDB
+
+v3.1.4 (2026-07-26)
+  - Turnos recientes aumentados de 3 a 5
+
+v3.1.3 (2026-07-25)
+  - Memoria global unificada (~/.mind/)
+  - Fix off-by-one inyeccion turno 2

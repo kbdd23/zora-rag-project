@@ -1,0 +1,56 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "name": "zora-session-start",
+            "type": "command",
+            "command": "${extensionPath}/.venv/bin/python3 ${extensionPath}/scripts/session_start.py",
+            "timeout": 15000
+          }
+        ]
+      }
+    ],
+    "BeforeAgent": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "name": "zora-before-agent",
+            "type": "command",
+            "command": "${extensionPath}/.venv/bin/python3 ${extensionPath}/scripts/before_agent.py",
+            "timeout": 15000
+          }
+        ]
+      }
+    ],
+    "AfterAgent": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "name": "zora-after-agent",
+            "type": "command",
+            "command": "${extensionPath}/.venv/bin/python3 ${extensionPath}/scripts/after_agent.py",
+            "timeout": 10000
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "name": "zora-session-end",
+            "type": "command",
+            "command": "${extensionPath}/.venv/bin/python3 ${extensionPath}/scripts/session_end.py",
+            "timeout": 15000
+          }
+        ]
+      }
+    ]
+  }
+}
