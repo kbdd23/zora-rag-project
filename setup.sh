@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # ============================================================
-# Zora v3 — Instalador
+# Zora v3.4 — Instalador
 # ============================================================
-# Crea venv, instala chromadb, verifica mind.py, enlaza extension.
+# Crea venv, instala fastembed + sqlite-vec, verifica mind.py, enlaza extension.
 # Uso: bash setup.sh
 # ============================================================
 set -euo pipefail
@@ -12,10 +12,10 @@ EXTENSION_NAME="zora-memory"
 DEEPSEEK_EXTENSIONS_DIR="${HOME}/.deepseek/extensions"
 MIND_VERSION="7.0.0"
 MIND_URL="https://raw.githubusercontent.com/Da7-Tech/mind/v${MIND_VERSION}/mind.py"
-MIND_SHA256="ae2fc389b3b09c93cb432ab55b71063d98b400da6b18d6bc178322bc8f3fcf69"
+MIND_SHA256="45b44e8d6f0ecec62573d8fd1ca35ad48afbc735d39711d5fec74ddd762a6e34"
 
 echo "=============================================="
-echo " Zora v3 — Instalador"
+echo " Zora v3.4 — Instalador"
 echo "=============================================="
 echo ""
 
@@ -42,7 +42,7 @@ fi
 echo "[3/5] Instalando dependencias..."
 source "${VENV_DIR}/bin/activate"
 pip install --quiet -r "${SCRIPT_DIR}/requirements.txt"
-echo "       chromadb instalado."
+echo "       fastembed + sqlite-vec instalados."
 
 # ---- 4. Verificar mind.py ----
 echo "[4/5] Verificando mind.py v${MIND_VERSION}..."
