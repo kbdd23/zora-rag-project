@@ -1,6 +1,6 @@
 """Nuke: resetea todas las bases de datos de Zora a 0.
 
-Elimina .mind/, chroma_data/, y cualquier dato generado en runtime.
+Elimina .mind/, zora.db, y cualquier dato generado en runtime.
 Util para empezar de 0 sin desinstalar la extension.
 
 Uso: python3 scripts/nuke.py [--yes]
@@ -23,10 +23,10 @@ def nuke(skip_confirm=False):
     if global_mind.exists():
         targets.append(global_mind)
 
-    # chroma_data dentro de Zora/data/
-    chroma = (DATA_DIR / "chroma_data").resolve()
-    if chroma.exists():
-        targets.append(chroma)
+    # zora.db (SQLite + sqlite-vec) dentro de Zora/data/
+    zora_db = (DATA_DIR / "zora.db").resolve()
+    if zora_db.exists():
+        targets.append(zora_db)
 
     # .mind/ dentro del proyecto (legado o copias viejas)
     project_root = ZORA_DIR.parent.parent  # 03_Zora/

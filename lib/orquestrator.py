@@ -1,4 +1,4 @@
-"""Zora v3.3.19 - Orquestrador.
+"""Zora v3.4.2 - Orquestrador.
 
 Documentacion: ../docs/, CHANGELOG.txt
 """
@@ -13,13 +13,13 @@ from zoneinfo import ZoneInfo
 from contextlib import redirect_stdout
 
 from config import (
-    CHROMA_SIMILARITY_THRESHOLD,
-    CHROMA_TOP_K,
+    SIMILARITY_THRESHOLD,
+    SEARCH_TOP_K,
     MIND_PY,
-    CHROMA_DATA_DIR,
+    ZORA_DB_PATH,
     VERSION,
 )
-from chroma.chroma_memory import ChromaMemory
+from sqlite_memory import SQLiteMemory
 
 import re
 
@@ -48,7 +48,7 @@ _RE_TOOL_CALLS = re.compile(
 _RE_XML_TAGS = re.compile(
     r"</?(?:function_calls|invoke|parameter|xml_tag|thinking)[^>]*>", re.DOTALL
 )
-_RESPONSE_MAX_CHARS = 400
+_RESPONSE_MAX_CHARS = 1500
 
 
 def _summarize_response(text: str) -> str:
@@ -102,11 +102,9 @@ _PROCEDURAL_WORDS = (
 
 def _infer_type(prompt: str) -> str:
     """Infiera el tipo mind (semantic|episodic|procedural|decision) del turno.
-
-    Solo analiza el prompt del usuario (la senal viene de Fran).
-    Precedencia: decision > procedural > episodic — una decision
-    sigue siendo decision aunque haya ocurrido ayer.
-    """
+    Solo analiza el prompt del usuario.
+    Precedencia: decision > procedural > episodic  --  una decision
+    sigue siendo decision aunque haya ocurrido ayer. """
     text = prompt.lower()
     for w in _DECISION_WORDS:
         if w in text:
@@ -146,19 +144,19 @@ def _count_real_turns(transcript_path: str) -> int:
         return 0
 
 
-def _sync_rewind(chroma, session_id: str, transcript_path: str):
-    """Sincroniza ChromaDB con el transcript tras un rewind."""
+def _sync_rewind(storage, session_id: str, transcript_path: str):
+    """Sincroniza SQLite con el transcript tras un rewind."""
     real_turns = _count_real_turns(transcript_path)
     if real_turns == 0:
         return 0
-    stored_turns = chroma.count_by_session(session_id)
-    expected = real_turns * 2
-    if stored_turns > expected:
-        excess = stored_turns - expected
-        chroma.prune_last_by_session(session_id, excess)
+    stored_docs = storage.count_docs_by_session(session_id)
+    expected_docs = real_turns * 2
+    if stored_docs > expected_docs:
+        excess = stored_docs - expected_docs
+        storage.prune_last_by_session(session_id, excess)
         print(
             f"[zora] rewind: podados {excess} docs (N={real_turns}, "
-            f"esperado={expected}, M={stored_turns})",
+            f"esperado={expected_docs}, M={stored_docs})",
             file=sys.stderr,
         )
         return excess
@@ -176,7 +174,7 @@ def _init_mind(cwd: str):
     if mind_dir not in sys.path:
         sys.path.insert(0, mind_dir)
     import mind as mind_module
-    # Memoria global unificada (~/.mind) — continuidad narrativa entre workspaces
+    # Memoria global unificada (~/.mind)  --  continuidad narrativa entre workspaces
     project_root = Path.home()
     mind_instance = mind_module.Mind(project_root=str(project_root))
     with redirect_stdout(DEVNULL):
@@ -187,14 +185,13 @@ def _init_mind(cwd: str):
     return mind_instance
 
 
-def _init_chroma(cwd: str):
-    """Inicializa ChromaDB en Zora/data/chroma_data/."""
-    chroma_path = (_LIB_DIR / CHROMA_DATA_DIR).resolve()
-    chroma_path.mkdir(parents=True, exist_ok=True)
-    return ChromaMemory(persist_path=str(chroma_path))
+def _init_storage(cwd: str):
+    """Inicializa SQLiteMemory en Zora/data/zora.db."""
+    db_path = (_LIB_DIR / ZORA_DB_PATH).resolve()
+    return SQLiteMemory(db_path=str(db_path))
 
 
-def _format_chroma_intuition(chroma_hits, threshold):
+def _format_intuition(search_hits, threshold):
     """Filtra SOLO hits de alta similitud. Retorna (lines, found).
 
     Cada hit puede tener 'pair_document' (respuesta del assistant),
@@ -202,13 +199,13 @@ def _format_chroma_intuition(chroma_hits, threshold):
     mind_weight) inyectados por _enrich_hits_with_mind().
     """
     high_similarity = [
-        h for h in chroma_hits
+        h for h in search_hits
         if h["distance"] < (1.0 - threshold)
     ]
     if not high_similarity:
         return [], False
 
-    lines = ["", "## Intuicion — Esto se parece a...", ""]
+    lines = ["", "## Intuicion: Esto se parece a...", ""]
     for hit in high_similarity:
         role = hit["metadata"].get("role", "?")
         ts = hit["metadata"].get("timestamp", "")[:16]
@@ -237,7 +234,7 @@ def _format_chroma_intuition(chroma_hits, threshold):
     return lines, True
 
 
-# ---- Enriquecimiento ChromaDB -> mind (join) ----
+# ---- Enriquecimiento SQLite -> mind (join) ----
 
 def _format_mind_tags(mind_type: str | None, mind_weight: float | None) -> str:
     """Formatea etiquetas de mind para mostrar en el contexto inyectado.
@@ -254,14 +251,14 @@ def _format_mind_tags(mind_type: str | None, mind_weight: float | None) -> str:
     return f" [{' | '.join(tags)}]" if tags else ""
 
 
-def _enrich_hits_with_mind(chroma_hits, mind):
-    """Para cada hit de ChromaDB, busca sus nodos en mind y agrega
+def _enrich_hits_with_mind(search_hits, mind):
+    """Para cada hit de SQLite, busca sus nodos en mind y agrega
     mind_type, mind_confidence, mind_weight al dict del hit.
 
-    Usa mind_node_ids del metadata de ChromaDB como puente. Si un hit
+    Usa mind_node_ids del metadata como puente. Si un hit
     no tiene nodos asociados, los campos quedan en None.
     """
-    for hit in chroma_hits:
+    for hit in search_hits:
         node_ids = hit.get("mind_node_ids", [])
         if not node_ids:
             hit["mind_type"] = None
@@ -286,10 +283,10 @@ def handle_session_start(session_id: str, cwd: str) -> dict:
     """SessionStart: inyecta los 8 hechos mas calientes de mind."""
     os.environ["MIND_SESSION"] = session_id
     mind = _init_mind(cwd)
-    chroma = _init_chroma(cwd)
+    storage = _init_storage(cwd)
 
     total_hechos = len(mind.hippo.nodes)
-    total_turnos = chroma.count()
+    total_turnos = storage.count()
 
     try:
         with redirect_stdout(DEVNULL):
@@ -305,10 +302,13 @@ def handle_session_start(session_id: str, cwd: str) -> dict:
             "systemMessage": f"Zora v{VERSION} | {total_hechos} hechos · {total_turnos} turnos"
         }
 
-    lines = ["## Zora — Memoria activa", ""]
+    lines = ["## Zora  --  Memoria activa", ""]
     lines.append("Estos son los hechos mas relevantes para esta sesion:")
     lines.append("")
-    for mem in context["memories"]:
+    # Invertimos el orden: del mas antiguo al mas reciente (anti-antropocentrico).
+    # Los LLM atienden mejor una narrativa cronologica ascendente que una
+    # donde el final aparece primero (recency bias).
+    for mem in reversed(context["memories"]):
         mem_id = mem.get("id", "?")
         short_id = mem_id[:12] if len(mem_id) > 12 else mem_id
 
@@ -323,12 +323,12 @@ def handle_session_start(session_id: str, cwd: str) -> dict:
             if created:
                 ts_str = f" ({created[:16]})"
 
-        # ---- Join ChromaDB: cwd del proyecto donde se genero ----
+        # ---- Join SQLite: cwd del proyecto donde se genero ----
         cwd_str = ""
         try:
-            chroma_docs = chroma.get_by_mind_node_id(mem_id)
-            if chroma_docs:
-                doc_cwd = chroma_docs[0].get("metadata", {}).get("cwd", "")
+            storage_docs = storage.get_by_mind_node_id(mem_id)
+            if storage_docs:
+                doc_cwd = storage_docs[0].get("metadata", {}).get("cwd", "")
                 if doc_cwd:
                     cwd_short = "/".join(Path(doc_cwd).parts[-2:]) or doc_cwd
                     cwd_str = f" @ {cwd_short}"
@@ -352,14 +352,14 @@ def handle_session_start(session_id: str, cwd: str) -> dict:
                 f"(peso: {mem.get('weight', 0):.2f})"
             )
 
-    # ---- Turnos recientes (ultimos 5 turnos de ChromaDB, user + assistant) ----
+    # ---- Turnos recientes (ultimos 5 turnos de SQLite, user + assistant) ----
     # Cross-session: recupera los 5 turnos mas recientes de CUALQUIER sesion.
     # Asi Zora mantiene memoria a corto plazo aunque cambies de workspace o sesion.
     recent_turn_count = 0
     try:
-        recent_turns = chroma.get_recent_turns(limit=5)
+        recent_turns = storage.get_recent_turns(limit=5)
     except Exception as e:
-        print(f"[zora] chroma recent fallo: {e}", file=sys.stderr)
+        print(f"[zora] SQLite recent fallo: {e}", file=sys.stderr)
         recent_turns = []
     if recent_turns:
         lines.extend(["", "## Turnos recientes", ""])
@@ -373,8 +373,8 @@ def handle_session_start(session_id: str, cwd: str) -> dict:
             mind_type = None
             mind_weight = None
             try:
-                chroma_docs = chroma.get_by_turno_id(None, turn["turno_id"])
-                for doc in chroma_docs:
+                storage_docs = storage.get_by_turno_id(None, turn["turno_id"])
+                for doc in storage_docs:
                     node_ids = doc.get("metadata", {}).get("mind_node_ids", "")
                     if node_ids:
                         nid = node_ids.split(",")[0].strip()
@@ -409,7 +409,7 @@ def handle_session_start(session_id: str, cwd: str) -> dict:
     additional_context = NL.join(lines)
     print(
         f"[zora] SessionStart: {len(context['memories'])} hechos + "
-        f"{recent_turn_count} turnos recientes (ChromaDB) inyectados, {pending} pendientes",
+        f"{recent_turn_count} turnos recientes (SQLite) inyectados, {pending} pendientes",
         file=sys.stderr,
     )
     return {
@@ -424,54 +424,54 @@ def handle_session_start(session_id: str, cwd: str) -> dict:
 def handle_before_agent(prompt: str, session_id: str, cwd: str) -> dict:
     """BeforeAgent: inyeccion de intuicion semantica (Sistema 1) en cada turno.
 
-    Busca en ChromaDB turnos similares, enriquece los hits con metadatos
+    Busca en SQLite turnos similares, enriquece los hits con metadatos
     de mind (type, confidence, weight) via join por mind_node_ids, y
     formatea el contexto inyectado.
     """
     os.environ["MIND_SESSION"] = session_id
-    chroma = _init_chroma(cwd)
+    storage = _init_storage(cwd)
     try:
         mind = _init_mind(cwd)
     except Exception as e:
         print(f"[zora] _init_mind() fallo en BeforeAgent: {e}", file=sys.stderr)
         mind = None
 
-    # ---- Sistema 1: ChromaDB ----
+    # ---- Sistema 1: SQLite ----
     try:
-        chroma_hits = chroma.search(prompt, top_k=CHROMA_TOP_K)
+        search_hits = storage.search(prompt, top_k=SEARCH_TOP_K)
     except Exception as e:
-        print(f"[zora] chroma.search() fallo: {e}", file=sys.stderr)
+        print(f"[zora] SQLite.search() fallo: {e}", file=sys.stderr)
         return {}
 
     # ---- Enriquecer hits user con su par assistant ----
     seen_turnos = set()
-    for hit in chroma_hits:
+    for hit in search_hits:
         hit["pair_document"] = ""
         tid = hit["metadata"].get("turno_id", "")
         sid = hit["metadata"].get("session_id", "")
         role = hit["metadata"].get("role", "")
         if tid and tid not in seen_turnos:
             seen_turnos.add(tid)
-            pairs = chroma.get_by_turno_id(sid, tid)
+            pairs = storage.get_by_turno_id(sid, tid)
             for pair in pairs:
                 if pair["metadata"].get("role") != role:
                     hit["pair_document"] = pair["document"]
                     break
 
-    # ---- Join ChromaDB -> mind: enriquecer con type/confidence/weight ----
+    # ---- Join SQLite -> mind: enriquecer con type/confidence/weight ----
     if mind is not None:
-        _enrich_hits_with_mind(chroma_hits, mind)
+        _enrich_hits_with_mind(search_hits, mind)
 
-    intuition_lines, has_intuition = _format_chroma_intuition(
-        chroma_hits, CHROMA_SIMILARITY_THRESHOLD
+    intuition_lines, has_intuition = _format_intuition(
+        search_hits, SIMILARITY_THRESHOLD
     )
-    intuition_count = len([h for h in chroma_hits
-                           if h["distance"] < (1.0 - CHROMA_SIMILARITY_THRESHOLD)])
+    intuition_count = len([h for h in search_hits
+                           if h["distance"] < (1.0 - SIMILARITY_THRESHOLD)])
 
     intuition_label = " [INTUITION]" if has_intuition else ""
     print(
         f"[zora] BeforeAgent{intuition_label}: "
-        f"chroma_intuition={intuition_count}",
+        f"storage_intuition={intuition_count}",
         file=sys.stderr,
     )
 
@@ -523,18 +523,18 @@ def _extract_last_response(transcript_path: str) -> str | None:
 def handle_after_agent(session_id: str, prompt: str,
                         prompt_response: str, cwd: str,
                         transcript_path: str = "") -> dict:
-    """AfterAgent: guarda turnos en ChromaDB y recuerda en mind.
+    """AfterAgent: guarda turnos en SQLite y recuerda en mind.
 
     Usa el transcript como fuente primaria para la respuesta del agente
     (evita corrupcion de word-wrap del CLI). Fallback a prompt_response.
     """
     os.environ["MIND_SESSION"] = session_id
     mind = _init_mind(cwd)
-    chroma = _init_chroma(cwd)
+    storage = _init_storage(cwd)
 
     # ---- Rewind sync: podar turnos huerfanos si el transcript se trunco ----
     if transcript_path:
-        _sync_rewind(chroma, session_id, transcript_path)
+        _sync_rewind(storage, session_id, transcript_path)
 
     turno_id = str(uuid.uuid4())
     timestamp = datetime.now(CHILE_TZ).isoformat()
@@ -557,9 +557,9 @@ def handle_after_agent(session_id: str, prompt: str,
 
     # ---- mind: crear nodo PRIMERO para obtener el node_id ----
     if prompt_clean and len(prompt_clean) > 20:
-        combined_parts = [f"user: {prompt_clean[:400]}"]
+        combined_parts = [f"user: {prompt_clean[:_RESPONSE_MAX_CHARS]}"]
         if response_summary and response_summary != "[acciones del agente]" and len(response_summary) > 20:
-            combined_parts.append(f"assistant: {response_summary[:400]}")
+            combined_parts.append(f"assistant: {response_summary[:_RESPONSE_MAX_CHARS]}")
         combined = " | ".join(combined_parts)
         mind_type = _infer_type(prompt_clean)
         try:
@@ -593,29 +593,29 @@ def handle_after_agent(session_id: str, prompt: str,
             except Exception as e2:
                 print(f"[zora] mind.remember() reintento fallo: {e2}", file=sys.stderr)
 
-    # ---- ChromaDB: guardar con referencia al nodo de mind ----
+    # ---- SQLite: guardar con referencia al nodo de mind ----
     mind_node_ids = [node_id] if node_id else None
     if prompt and prompt.strip():
         try:
-            chroma.save(
+            storage.save(
                 turno_id=turno_id, text=_clean_prompt(prompt.strip()), role="user",
                 session_id=session_id, timestamp=timestamp, cwd=cwd,
                 mind_node_ids=mind_node_ids,
             )
             saved += 1
         except Exception as e:
-            print(f"[zora] chroma.save(user) fallo: {e}", file=sys.stderr)
+            print(f"[zora] SQLite.save(user) fallo: {e}", file=sys.stderr)
     if response_text and response_text.strip():
         try:
             summarized = _summarize_response(response_text)
-            chroma.save(
+            storage.save(
                 turno_id=turno_id, text=summarized,
                 role="assistant", session_id=session_id, timestamp=timestamp,
                 cwd=cwd, mind_node_ids=mind_node_ids,
             )
             saved += 1
         except Exception as e:
-            print(f"[zora] chroma.save(assistant) fallo: {e}", file=sys.stderr)
+            print(f"[zora] SQLite.save(assistant) fallo: {e}", file=sys.stderr)
 
     # ---- Recuperacion inversa: tercer y ultimo intento con link_mind_node ----
     if node_id is None and saved > 0 and prompt_clean and len(prompt_clean) > 20:
@@ -631,10 +631,10 @@ def handle_after_agent(session_id: str, prompt: str,
                     },
                 )
             remembered = True
-            # Coser ChromaDB → mind: los docs ya existen, solo vincular
+            # Coser SQLite → mind: los docs ya existen, solo vincular
             for role in ("user", "assistant"):
-                chroma_id = f"{session_id}_{turno_id}_{role}"
-                chroma.link_mind_node(chroma_id, node_id)
+                doc_id = f"{session_id}_{turno_id}_{role}"
+                storage.link_mind_node(doc_id, node_id)
             print(
                 f"[zora] mind.remember() + link_mind_node recuperado: {node_id[:12]}",
                 file=sys.stderr,
@@ -643,8 +643,8 @@ def handle_after_agent(session_id: str, prompt: str,
             print(f"[zora] mind.remember() irrecuperable: {e3}", file=sys.stderr)
 
     print(
-        f"[zora] AfterAgent: {saved} turnos en ChromaDB, "
-        f"recordado mind: {remembered}, total chroma: {chroma.count()}",
+        f"[zora] AfterAgent: {saved} turnos en SQLite, "
+        f"recordado mind: {remembered}, total SQLite: {storage.count()}",
         file=sys.stderr,
     )
     return {"systemMessage": f"{saved} turnos guardados"}

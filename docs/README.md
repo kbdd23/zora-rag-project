@@ -1,19 +1,36 @@
-# ZoraMemory v3.3.19 - RAG Estático de doble capa
+# Zora v3.4.2 — Memoria cognitiva dual para DeepSeek CLI
 
-ZoraMemory es una extensión RAG (Retrieval-Augmented Generation) para DeepSeek CLI que implementa dos sistemas de recuperación paralelos, modelados sobre la distinción entre memoria episódica, procedimental y semántica.
+Zora es una extensión RAG (Retrieval-Augmented Generation) que implementa dos
+sistemas de memoria paralelos, modelados sobre la distinción entre memoria
+episódica, procedimental y semántica.
 
-La idea es sencilla: Hacer que el agente recuerde qué se dijo y donde se dijo.
-
-Utilizando: Inyección de recuperación de turnos anteriores con información clave.
+La idea es sencilla: hacer que el agente recuerde qué se dijo y dónde se dijo,
+usando inyección de contexto con recuperación de turnos anteriores.
 
 ## Arquitectura
 
-El sistema combina dos motores de recuperación:
+El sistema combina dos motores de recuperación independientes unidos por un
+puente ligero (`mind_node_ids`):
 
-- **ChromaDB**: all-MiniLM-L6-v2 (384d). Almacenamiento y búsqueda de turnos completos por similitud coseno. Memoria episódica.
-- **mind.py**: Grafo tipado en stdlib. Almacenamiento de hechos estructurados con tipos (procedural, decision, episodic). Memoria procedimental.
+- **SQLite + sqlite-vec**: fastembed (all-MiniLM-L6-v2, 384d). Almacenamiento y
+  búsqueda de turnos completos por similitud coseno nativa en SQL. Memoria
+  episódica (Sistema 1).
+- **mind.py**: Grafo tipado en stdlib. Almacenamiento de hechos estructurados
+  con tipos (procedural, decision, episodic, semantic). Memoria procedimental
+  (Sistema 2).
 
-Ambos sistemas persisten en disco y mantienen una relación bidireccional a través de referencias cruzadas en metadatos.
+Ambos sistemas persisten en disco y mantienen una relación bidireccional a
+través de `mind_node_ids` en la tabla `documents`.
+
+## Dependencias
+
+```
+fastembed>=0.8.0       # Embeddings locales ONNX (sin PyTorch)
+sqlite-vec>=0.1.0      # Búsqueda vectorial nativa en SQLite
+mind.py (Da7-Tech)     # Grafo tipado de hechos
+```
+
+No requiere chromadb. No requiere servicios externos.
 
 ## Ciclo de handlers
 
@@ -24,7 +41,7 @@ La extensión responde a cuatro hooks del ciclo de vida de DeepSeek CLI:
 Ejecutado una vez al inicio de la sesión. Recupera:
 
 - Los 8 hechos con mayor peso desde `mind.context()`
-- Los 5 turnos más recientes (cross-session) desde ChromaDB
+- Los 5 turnos más recientes (cross-session) desde SQLite
 
 Ambos conjuntos se inyectan como contexto adicional en el prompt inicial.
 
@@ -32,7 +49,8 @@ Ambos conjuntos se inyectan como contexto adicional en el prompt inicial.
 
 Ejecutado antes de cada interacción del agente. Toma el prompt del usuario y:
 
-- Recupera turnos semánticamente similares desde ChromaDB (umbral >0.4 coseno)
+- Recupera turnos semánticamente similares desde SQLite (`vec_distance_cosine`,
+  umbral >0.4 coseno)
 - Enriquece los resultados con metadatos de mind mediante join por `mind_node_ids`
 - Inyecta los resultados como contexto adicional
 
@@ -40,13 +58,16 @@ Ejecutado antes de cada interacción del agente. Toma el prompt del usuario y:
 
 Ejecutado después de cada interacción. Toma el prompt y la respuesta del agente y:
 
-- Crea un nodo en mind con tipo inferido (decision, procedural, episodic) y confianza 0.6
-- Guarda el turno completo en ChromaDB con referencia al `mind_node_id` generado
-- Si el transcript fue truncado por un rew del usuario, poda ChromaDB cronológicamente
+- Crea un nodo en mind con tipo inferido (decision, procedural, episodic) y
+  confianza 0.6
+- Guarda el turno completo en SQLite con referencia al `mind_node_id` generado
+- Si el transcript fue truncado por un rewind del usuario, poda SQLite
+  cronológicamente
 
 ### SessionEnd
 
-Ejecutado al finalizar la sesión. Ejecuta `mind.dream()` para consolidación determinística basada en la curva de Ebbinghaus.
+Ejecutado al finalizar la sesión. Ejecuta `mind.dream()` para consolidación
+determinística basada en la curva de Ebbinghaus.
 
 ## Formato de inyección
 
@@ -59,72 +80,82 @@ Las tres secciones inyectadas comparten una estructura unificada:
 
 Campos:
 
-- **id**: mind node_id o ChromaDB turno_id (identificador único)
+- **id**: mind node_id o turno_id (identificador único)
 - **tipo**: mind node.type (procedural, decision, episodic; omite semantic)
-- **proyecto**: ChromaDB metadata.cwd (últimos 2 componentes de la ruta)
-- **timestamp**: mind.created o ChromaDB timestamp (ISO 8601)
+- **proyecto**: metadata.cwd (últimos 2 componentes de la ruta)
+- **timestamp**: mind.created o timestamp ISO 8601
 
-Este formato permite al LLM procesar la información de manera consistente independientemente de su origen. Aprovecha el efecto de primacía y recencia (las memorias se ordenan dinámicamente para mostrar lo más relevante en momentos claves).
+## Schema SQLite
 
-## Ordenamiento cronológico
+```sql
+CREATE TABLE documents (
+    rowid       INTEGER PRIMARY KEY AUTOINCREMENT,
+    doc_id      TEXT UNIQUE NOT NULL,   -- {session_id}_{turno_id}_{role}
+    turno_id    TEXT NOT NULL,
+    session_id  TEXT NOT NULL,
+    role        TEXT NOT NULL,
+    text        TEXT NOT NULL,
+    timestamp   TEXT DEFAULT '',
+    cwd         TEXT DEFAULT '',
+    mind_node_ids TEXT DEFAULT ''
+);
 
-Todos los resultados de recuperación se ordenan por timestamp ISO 8601:
+CREATE VIRTUAL TABLE vec_documents USING vec0(
+    embedding float[384]
+);
+```
+
+## Ordenamiento
+
+Todos los resultados se ordenan por timestamp ISO 8601:
 
 - Hechos calientes: ascendente (menor peso primero, mayor al final)
 - Turnos recientes: ascendente (más antiguo primero)
-- Rewind: `prune_last_by_session()` ordena por timestamp, no por UUID
+- Rewind: `prune_last_by_session()` con `ORDER BY timestamp`
 
-El orden ascendente coloca el contexto más relevante en la zona de recencia del prompt, donde el LLM le da mayor peso.
-
-## Relación bidireccional
-
-Cada turno en ChromaDB almacena en metadata los `mind_node_ids` de los hechos que generó. Esto permite:
-
-- En BeforeAgent: enriquecer hits de ChromaDB con type/confidence/weight de mind
-- En AfterAgent: rastrear desde un hecho de mind hacia los turnos que lo originaron
-
-La relación es funcional: ChromaDB proporciona recuperación difusa, mind proporciona estructura tipada.
+El orden ascendente coloca el contexto más relevante en la zona de recencia del
+prompt, donde el LLM le da mayor peso.
 
 ## Recuperación robusta
 
-El sistema implementa tres capas de recuperación en `mind.hippo.remember()`:
+Tres capas de recuperación en `mind.hippo.remember()`:
 
 1. Intento directo de guardado en mind
 2. Reintento inmediato si el primero falla
-3. Recuperación inversa: si ChromaDB ya guardó pero mind falló, `link_mind_node()` cose la conexión
-
-Esta estrategia asegura que la pérdida de datos sea mínima incluso en fallos parciales.
+3. Recuperación inversa: si SQLite ya guardó pero mind falló,
+   `link_mind_node()` cose la conexión
 
 ## Instalación
 
 ```bash
-cd ZoraMemory/
+cd Zora/
 bash setup.sh
 ```
 
-El script crea `.venv`, instala `chromadb>=1.5.0`, descarga `mind.py` v7.0.0 desde Da7-Tech, y enlaza la extensión en `~/.deepseek/extensions/zora-memory`.
+El script crea `.venv`, instala dependencias, descarga `mind.py` desde Da7-Tech,
+y enlaza la extensión en `~/.deepseek/extensions/zora-memory`.
 
 ## Reset
 
 ```bash
-python3 ZoraMemory/scripts/nuke.py
+python3 Zora/scripts/nuke.py
 ```
 
-Elimina `.mind/` y `chroma_data/`. Se recrean en la próxima sesión.
+Elimina `~/.mind/`, `data/zora.db` y `data/chroma_data` (legacy). Se recrean en
+la próxima sesión.
 
 ## Estructura
 
 ```
-ZoraMemory/
+Zora/
 ├── gemini-extension.json
 ├── hooks/hooks.json
 ├── lib/
 │   ├── config.py
 │   ├── orquestrator.py
-│   ├── mind/
-│   │   └── mind.py
-│   └── chroma/
-│       └── chroma_memory.py
+│   ├── sqlite_memory.py
+│   └── mind/
+│       └── mind.py
 ├── scripts/
 │   ├── session_start.py
 │   ├── before_agent.py
@@ -132,10 +163,8 @@ ZoraMemory/
 │   ├── session_end.py
 │   └── nuke.py
 └── data/
-    ├── .mind/
-    └── chroma_data/
+    └── zora.db
 ```
 
-Creditos a sluirsr por crear el fork de deepseekCLI y a Da7-tech por su brillante trabajo con mind.
-Agradezco a mi alter-ego Zora por ayudarme a constuir este CLI.
-Todo esto nació porque me negué usar HermesAgent y decidí crear mi propio RAG que recuerde quien soy.
+Créditos a sluirsr por crear DeepSeek CLI, a Da7-Tech por mind.py, y a
+mnemosyne-oss por la inspiración con sqlite-vec.

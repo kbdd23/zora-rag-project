@@ -16,3 +16,4 @@ Thumbs.db
 *.tmp
 
 docs/.personalidad/
+data/zora.db

@@ -2,7 +2,7 @@
 
 Uso: python3 scripts/before_agent.py
 
-v3.2.0: solo ChromaDB (intuicion). transcript_path eliminado.
+v3.2.0: solo SQLite (intuicion). transcript_path eliminado.
 """
 
 import sys

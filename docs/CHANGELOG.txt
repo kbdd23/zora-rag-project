@@ -1,6 +1,43 @@
 Zora - Changelog
 ===============
 
+v3.4.2 (2026-08-09)
+  - Fix: hechos calientes inyectados en orden cronologico ascendente
+    (anti-antropocentrico) para mitigar recency bias de los LLM.
+    Antes mind.context() los devolvia por peso descendente → last_accessed
+    descendente (mas reciente primero). Ahora handle_session_start() los
+    invierte con reversed() antes de formatear la inyeccion.
+
+v3.4.1 (2026-08-09)
+  - _RESPONSE_MAX_CHARS: 400 → 1500. SQLite sin limitaciones de ChromaDB
+    permite guardar respuestas del asistente mas completas.
+  - Truncados [:400] duros en combined_parts (mind) ahora usan
+    _RESPONSE_MAX_CHARS para que mind y SQLite se muevan juntos.
+
+v3.4.0 (2026-08-09)
+  - BREAKING: migracion ChromaDB → SQLite + sqlite-vec.
+    * Nuevo modulo sqlite_memory.py (SQLiteMemory) reemplaza a ChromaMemory.
+    * Schema: tabla documents + vec_documents (vec0 virtual table, float[384]).
+    * Busqueda vectorial nativa con vec_distance_cosine() en SQL.
+    * Sin duplicacion de metadatos (session_id/turno_id/role ya no viven
+      en ID + metadata como en ChromaDB).
+    * JOINs SQLite↔mind sin consultas O(n) en Python.
+    * WAL mode para lecturas sin bloqueo.
+  - BREAKING: chromadb eliminado como dependencia.
+    * Embeddings ahora via fastembed (ONNX, all-MiniLM-L6-v2, 384d).
+    * Soporte para modelo multilingüe via model_name en constructor.
+  - Nuevo config: ZORA_DB_PATH (../data/zora.db). CHROMA_DATA_DIR deprecated.
+  - nuke.py actualizado: borra zora.db + chroma_data legacy.
+  - Todas las referencias en stderr/comentarios: ChromaDB → SQLite.
+  - Riesgos documentados en RISKS.md (full scan get_recent_turns,
+    dependencia chromadb [mitigado]).
+
+v3.3.20 (2026-08-08)
+  - Refactor: count_by_session() → count_docs_by_session() en ChromaMemory.
+    Variables _sync_rewind renombradas (stored_turns→stored_docs,
+    expected→expected_docs). Docstrings ahora aclaran que 2 documentos =
+    1 turno (user + assistant).
+
 v3.3.19 (2026-08-07)
   - Fix: systemMessage hardcodeaba "v3.3.16" en 3 lugares. Ahora VERSION
     se lee dinamicamente desde gemini-extension.json via config.py.
