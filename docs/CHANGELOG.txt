@@ -1,6 +1,21 @@
 Zora - Changelog
 ===============
 
+v3.5.0 (2026-08-09)
+  - Modelo de embeddings: all-MiniLM-L6-v2 → paraphrase-multilingual-MiniLM-L12-v2.
+    * Misma dimension (384d) — compatible con DB existente, sin migracion.
+    * Multilingüe (~50 lenguajes, incluye español). Antes solo ingles.
+    * 117M parametros (vs 22.7M), ~470MB en disco, carga en <5s via ONNX.
+    * setup.sh: nuevo paso [4/6] pre-descarga el modelo durante instalacion.
+  - Fix: nuke.py usaba shutil.rmtree() para todo, fallaba con archivos
+    (zora.db, transformer.pid, logs). Ahora usa os.remove() para archivos
+    y rmtree() solo para directorios.
+  - nuke.py ahora limpia vestigios del transformer daemon:
+    * ~/.deepseek/transformer.pid, ~/.deepseek/transformer.sock
+    * /tmp/transformer.log, /tmp/orquestrator-trace.log
+    * Mata procesos transformer zombie via pgrep + SIGTERM/SIGKILL
+    * Limpia WAL/SHM residuales de SQLite (zora.db-wal, zora.db-shm)
+
 v3.4.2 (2026-08-09)
   - Fix: hechos calientes inyectados en orden cronologico ascendente
     (anti-antropocentrico) para mitigar recency bias de los LLM.

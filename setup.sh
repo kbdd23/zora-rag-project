@@ -15,7 +15,7 @@ MIND_URL="https://raw.githubusercontent.com/Da7-Tech/mind/v${MIND_VERSION}/mind.
 MIND_SHA256="45b44e8d6f0ecec62573d8fd1ca35ad48afbc735d39711d5fec74ddd762a6e34"
 
 echo "=============================================="
-echo " Zora v3.4 — Instalador"
+echo " Zora v3.5 — Instalador"
 echo "=============================================="
 echo ""
 
@@ -39,13 +39,23 @@ else
 fi
 
 # ---- 3. Instalar dependencias ----
-echo "[3/5] Instalando dependencias..."
+echo "[3/6] Instalando dependencias..."
 source "${VENV_DIR}/bin/activate"
 pip install --quiet -r "${SCRIPT_DIR}/requirements.txt"
 echo "       fastembed + sqlite-vec instalados."
 
-# ---- 4. Verificar mind.py ----
-echo "[4/5] Verificando mind.py v${MIND_VERSION}..."
+# ---- 4. Pre-descargar modelo de embeddings ----
+echo "[4/6] Pre-descargando modelo de embeddings..."
+source "${VENV_DIR}/bin/activate"
+python3 -c "
+from fastembed import TextEmbedding
+print('       Descargando paraphrase-multilingual-MiniLM-L12-v2...')
+TextEmbedding('sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2')
+" 2>&1 | grep -v 'UserWarning\|Downloading\|Fetching\|Download complete\|Reconstruction' || true
+echo "       Modelo multilingual-MiniLM-L12-v2 (384d, ~50 lenguajes) descargado."
+
+# ---- 5. Verificar mind.py ----
+echo "[5/6] Verificando mind.py v${MIND_VERSION}..."
 MIND_PATH="${SCRIPT_DIR}/lib/mind/mind.py"
 
 if [ -f "${MIND_PATH}" ]; then
@@ -64,8 +74,8 @@ else
     echo "       mind.py descargado."
 fi
 
-# ---- 5. Enlazar extension ----
-echo "[5/5] Enlazando extension en DeepSeek CLI..."
+# ---- 6. Enlazar extension ----
+echo "[6/6] Enlazando extension en DeepSeek CLI..."
 mkdir -p "${DEEPSEEK_EXTENSIONS_DIR}"
 LINK_PATH="${DEEPSEEK_EXTENSIONS_DIR}/${EXTENSION_NAME}"
 

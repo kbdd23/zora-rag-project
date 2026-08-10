@@ -17,7 +17,7 @@ from pathlib import Path
 from fastembed import TextEmbedding
 
 EMBEDDING_DIM = 384
-_DEFAULT_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
+_DEFAULT_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 
 
 class SQLiteMemory:

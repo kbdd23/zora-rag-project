@@ -1,5 +1,5 @@
 {
   "name": "zora-memory",
-  "version": "3.4.2",
+  "version": "3.5.0",
   "description": "Memoria cognitiva dual para DeepSeek CLI — mind (Sistema 2: grafo tipado) + SQLite/sqlite-vec (Sistema 1: embeddings semanticos)"
 }
