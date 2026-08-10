@@ -1,4 +1,4 @@
-# Zora v3.4.2 — Memoria cognitiva dual para DeepSeek CLI
+# Zora v3.5.0 — Memoria cognitiva dual para DeepSeek CLI
 
 Zora es una extensión RAG (Retrieval-Augmented Generation) que implementa dos
 sistemas de memoria paralelos, modelados sobre la distinción entre memoria
@@ -12,9 +12,9 @@ usando inyección de contexto con recuperación de turnos anteriores.
 El sistema combina dos motores de recuperación independientes unidos por un
 puente ligero (`mind_node_ids`):
 
-- **SQLite + sqlite-vec**: fastembed (all-MiniLM-L6-v2, 384d). Almacenamiento y
-  búsqueda de turnos completos por similitud coseno nativa en SQL. Memoria
-  episódica (Sistema 1).
+- **SQLite + sqlite-vec**: fastembed (paraphrase-multilingual-MiniLM-L12-v2,
+  384d, ~50 lenguajes). Almacenamiento y búsqueda de turnos completos por
+  similitud coseno nativa en SQL. Memoria episódica (Sistema 1).
 - **mind.py**: Grafo tipado en stdlib. Almacenamiento de hechos estructurados
   con tipos (procedural, decision, episodic, semantic). Memoria procedimental
   (Sistema 2).
@@ -141,8 +141,9 @@ y enlaza la extensión en `~/.deepseek/extensions/zora-memory`.
 python3 Zora/scripts/nuke.py
 ```
 
-Elimina `~/.mind/`, `data/zora.db` y `data/chroma_data` (legacy). Se recrean en
-la próxima sesión.
+Elimina `~/.mind/`, `data/zora.db`, `data/chroma_data` (legacy), y limpia
+vestigios del transformer daemon (PID, socket, logs, procesos zombie, WAL/SHM).
+Se recrean en la próxima sesión.
 
 ## Estructura
 
